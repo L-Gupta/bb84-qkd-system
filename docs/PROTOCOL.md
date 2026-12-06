@@ -1,300 +1,57 @@
-# BB84 Quantum Key Distribution Protocol
+# Finite-block BB84 simulation
 
-Complete explanation of the Bennett & Brassard (1984) quantum key distribution protocol.
+## Channel and basis sifting
 
-## 📚 Overview
+Alice encodes independent uniform bits in ideal single-qubit Z or X states. Alice and Bob choose bases independently with the same configured probability pZ. Eve optionally measures a fraction a of pulses in an independently uniform basis and resends the measured state. Bob's measurement is then subject to independent symmetric flips of probability p. Pulses are erased independently with probability L. With η = 1−L and N launched pulses, expected matched counts are NηpZ² for Z and Nη(1−pZ)² for X. The expected QBER in either matched basis is p + (1−2p)a/4. Loss changes counts without changing this conditional mean. The Python backend evaluates the ideal measurement rule and Qiskit computes the same eight preparation/measurement probabilities with single-qubit gates and a cached statevector calculation. Both use the same sampled channel and post-processing. [Efficient BB84 and biased testing](https://arxiv.org/abs/quant-ph/9803007).
 
-The BB84 protocol is a quantum cryptography protocol that allows two parties (Alice and Bob) to establish a shared secret key using quantum communication. It's the first practical quantum cryptography protocol and provides information-theoretic security against eavesdropping.
+Matched X outcomes are disclosed and kept out of the key. Matched Z outcomes remain candidates. In the ideal virtual-measurement argument, phase errors for Z candidates correspond to the outcomes that would have differed if both parties had measured those rounds in X. Uniform sampling of the virtual X-error population, conditional on matched counts, depends on independent basis assignment, basis-independent detections, and ideal preparation and measurement. A measured Z bit error is a different observable from a virtual Z phase error. [Finite-key analysis](https://www.nature.com/articles/ncomms1631) · [Explicit device assumptions and proof](https://arxiv.org/abs/1506.08458).
 
-**Key Property**: Any attempt to intercept or measure the quantum states will be detected with high probability.
+## Parameter estimation and acceptance
 
----
+Let k be the number of matched X rounds, n the number of matched Z rounds, x the X disagreements, and εPE the one-sided sampling failure probability. Reject if either partition is empty. For a fixed binary population with a uniform size-k subset, the Serfling bound used is
 
-## 🔬 Quantum Foundations
-
-### Qubits and Bases
-
-A quantum bit (qubit) can be measured in different **bases**:
-
-#### Rectilinear Basis (Z-basis)
-- Represents bits as: |0⟩ and |1⟩
-- States are orthogonal (distinguishable)
-- Classical basis
-
-#### Diagonal Basis (X-basis)
-- Represents bits as: |+⟩ = (|0⟩ + |1⟩)/√2 and |−⟩ = (|0⟩ − |1⟩)/√2
-- States are orthogonal in this basis
-- Diagonal basis
-
-### Measurement Problem
-
-If you measure a qubit in the **wrong basis**:
-- You get a 50% chance of each outcome
-- The qubit state collapses (changes!)
-- You cannot determine the original state
-
-**This is the heart of the security.**
-
----
-
-## 🔐 The 6-Step Protocol
-
-### Step 1: Alice Prepares Qubits
-
-Alice generates:
-1. **Random bits**: b₁, b₂, ..., bₙ (the message she wants to send)
-2. **Random bases**: θ₁, θ₂, ..., θₙ (Z or X basis for each bit)
-
-For each bit-base pair:
-- If bit=0 and basis=Z: prepare |0⟩
-- If bit=1 and basis=Z: prepare |1⟩
-- If bit=0 and basis=X: prepare |+⟩
-- If bit=1 and basis=X: prepare |−⟩
-
-**Example:**
-```
-Bits:   1 0 1 0 1 1 0 1
-Bases:  Z X Z X X Z X Z
-States: |1⟩|+⟩|1⟩|−⟩|−⟩|1⟩|+⟩|1⟩
+```text
+qX = x / k
+μ  = sqrt(((n+k)/(2kn)) × (1 + 1/max(n,k)) × ln(1/εPE))
+φU = min(1, qX + μ)
+Pr[remainder error fraction > φU] ≤ εPE
 ```
 
-### Step 2: Quantum Transmission
+Apply Serfling to either the complement's mean minus the population mean, or the population mean minus the test mean. Rescaling by the corresponding partition proportion gives factors 1+1/n and 1+1/k, respectively. The implementation selects the smaller factor using the sizes alone. The event is unconditional over the uniform partition for fixed counts. It is not a posterior probability given an accepted run. The simulator rejects if φU exceeds 0.11. This is a conservative acceptance policy motivated by the approximately 11% symmetric, asymptotic one-way BB84 benchmark where 1−2h₂(q) crosses zero. Finite-block acceptance also depends on actual leakage and extraction margins. [Serfling bounds and finite-population corrections](https://arxiv.org/abs/1309.4029) · [Tight finite-key BB84](https://arxiv.org/abs/1103.4130).
 
-Alice sends all qubits to Bob through a quantum channel.
+## Reconciliation, verification, and extraction
 
-**Possible Interference:**
-- Eve (eavesdropper) may intercept some/all qubits
-- Eve must measure in a random basis (doesn't know correct basis)
-- Eve's measurements collapse the states
-- If Eve guesses wrong basis: 50% chance of changing the qubit state
+1. Alice sends fixed-width shortened Hamming syndromes over four independently shuffled partitions of her candidate string. The schedule uses the public X QBER and candidate count. Each block of b bits transmits ceil(log₂(b+1)) syndrome bits, including a shortened tail. Bob uses the syndrome difference to locate a presumed single error. His intermediate decisions stay local. The four-pass schedule can miscorrect blocks containing multiple errors and can reject even when the parameter bound passes.
+2. Alice sends a t-bit universal₂ Toeplitz tag, with t = ceil(log₂(1/εver)), under a fresh independent public seed. A fixed unequal pair collides with probability at most 2⁻ᵗ under uniform seeding. The simulator additionally checks the two private strings internally and rejects on mismatch. The private check requires the centralized simulator. It is outside the modeled public transcript.
+3. The simulated key budget is max(0, floor(n(1−h₂(φU))) − leakEC − t − ceil(2log₂(1/εPA))). The model treats the binary-entropy term as its ideal-device entropy budget and charges every transmitted syndrome and verification bit. X sample bits are excluded from n. If the budget is positive and verification passes, independently hash both reconciled strings to the lesser of the requested length and model budget. Bit-packed Toeplitz multiplication uses GF(2) dot products with integer shifts and population counts. The public seed is independently uniform by construction in the modeled random experiment. The authentication of public announcements is assumed in the model.
 
-### Step 3: Bob Measures
+The privacy margin is motivated by the quantum leftover hash lemma for a justified conditional smooth min-entropy bound. εPE, εver, and εPA are separately reported. A full security proof must propagate sampling failure into quantum smoothing, handle abort and the classical transcript, and include authentication and device failure terms. This repository reports model budgets and empirical agreement, with no end-to-end composable guarantee. [Finite-key entropy and correctness terms](https://www.nature.com/articles/ncomms1631) · [Quantum leftover hashing](https://arxiv.org/abs/1002.2436) · [Toeplitz matrix example in a QKD network review](https://doi.org/10.1140/epjs/s11734-026-02316-9).
 
-Bob receives the qubits and:
-1. Generates random bases: θ'₁, θ'₂, ..., θ'ₙ
-2. Measures each qubit in his chosen basis
-3. Records his measurement results: b'₁, b'₂, ..., b'ₙ
+## Alternatives evaluated
 
-**Measurement outcomes:**
-- If Bob's basis matches Alice's: He gets the correct bit (50% overlap)
-- If Bob's basis differs: He gets random result (50% overlap)
+| Method | Guarantee or use | Practical trade-off |
+| --- | --- | --- |
+| Asymptotic QBER and entropy rates | Long-block rate under a specified ideal-device and channel model | Cheap reference calculation. Short blocks need sampling and classical disclosure terms. [Finite-key BB84](https://arxiv.org/abs/1103.4130) |
+| Serfling / exact hypergeometric inversion | One-sided sampling without replacement for a fixed finite population | Serfling uses constant work after counting. Inverting hypergeometric tails can tighten low-error, short-block estimates and requires numerically reliable tail evaluation. [Exact sampling bounds for practical BB84](https://doi.org/10.1088/1367-2630/14/9/093014) |
+| One-way shortened Hamming blocks | Correct a single error per block with fixed transcript width | Small and dependency-free. Multi-error blocks can be miscorrected, with agreement enforced by verification. |
+| Cascade | Iterative parity comparisons and searches can efficiently correct realistic errors | Interactive latency and transcript accounting matter. Both communication directions can disclose information. [Cascade leakage analysis](https://doi.org/10.1103/PhysRevApplied.20.064040) |
+| LDPC reconciliation | One-way syndrome and iterative decoding, with adaptable effective code rates | Better suited to large blocks and throughput, with code-design, rate-matching and convergence costs. Finite-block coding also imposes a minimum leakage for a target reliability. [Rate-adaptive LDPC](https://arxiv.org/abs/1007.0904) · [Finite one-way limits](https://arxiv.org/abs/1401.5194) |
+| Universal₂ hashing and authenticated discussion | Extraction with a fresh seed and a justified entropy bound. Information-theoretic authentication can use keyed universal hashing and fresh masking material. | Toeplitz needs n+ℓ−1 seed bits and allows simple packed operations. Wegman–Carter authentication needs an initial shared credential and separate accounting for tag failure, key consumption, and any recycling. [Quantum leftover hashing](https://arxiv.org/abs/1002.2436) · [Wegman–Carter authentication](https://doi.org/10.1016/0022-0000(81)90033-7) |
+| Entropy accumulation for characterized devices | Finite-key bounds using a characterized device model and explicit entropy tradeoff functions subject to the proof's assumptions | Extends the research scope beyond this ideal-qubit Bernoulli channel. Requires validated models and numerical optimization. [George et al.](https://doi.org/10.22331/q-2025-12-12-1941) |
 
-### Step 4: Basis Sifting (Public Channel)
+## Budget planner
 
-Alice and Bob publicly compare bases (but NOT the measurement results):
-
-```
-Alice's bases:  Z X Z X X Z X Z
-Bob's bases:    X Z Z X X Z X X
-Match:          ✗ ✗ ✓ ✗ ✓ ✓ ✓ ✗
-
-Sifted indices: [2, 4, 5, 6]
-Sifted key:     [1, 1, 1, 0]
-```
-
-**Result:**
-- ~50% of bits match and are kept
-- ~50% are discarded
-- This becomes the potential shared key
-
-### Step 5: Error Estimation (QBER Check)
-
-Alice and Bob publicly compare a random subset of sifted bits to check for errors:
-
-```
-Sifted key:     [1, 1, 1, 0, 1, 0, 1, 1]
-Check indices:  [0, 3, 7]  (publicly revealed)
-Alice's bits:   [1, 0, 1]
-Bob's bits:     [1, 0, 1]
-Errors:         0 (0%)
-
-QBER = errors_found / bits_checked = 0%
-```
-
-**Interpretation:**
-- **No error (QBER ≈ 0%)**: Channel is secure, no eavesdropper
-- **High error (QBER > 11%)**: Likely eavesdropping detected
-- **Threshold**: 11% (theoretical: 25% with 50% intercept rate)
-
-### Step 6: Privacy Amplification
-
-The remaining bits (not used for error checking) become the **final shared secret key**.
-
-```
-Sifted key:      [1, 1, 1, 0, 1, 0, 1, 1]
-Checked bits:    [0, 3, 7]
-Final key:       [1, 1, 0, 0, 1]  (indices 1,2,4,5,6)
-Final key length: 5 bits
-```
-
----
-
-## 🛡️ Security Analysis
-
-### Why Eavesdropping is Detected
-
-**Scenario: Eve intercepts 50% of qubits**
-
-1. Eve measures each intercepted qubit in a random basis
-2. Eve guesses correctly 50% of the time
-3. When Eve guesses wrong: She collapses the qubit to wrong state
-4. Bob later measures and gets wrong result
-5. This creates detectable errors
-
-**Math:**
-- Eve intercepts 50% of qubits
-- Eve measures correctly 50% of those: 0.5 × 0.5 = 25% correct
-- Eve measures incorrectly 50% of those: 0.5 × 0.5 = 25% incorrect
-- Of Eve's incorrect 25%: Bob measures correctly 50% of time: 0.25 × 0.5 = 12.5% error
-- **Expected QBER with 50% intercept**: 12.5% (> 11% threshold!)
-
-### Information-Theoretic Security
-
-- Security doesn't depend on computational hardness
-- Security comes from **laws of quantum mechanics**
-- Perfect security (Shannon's definition) is achievable
-
-### Limitations
-
-1. **Quantum Channel Quality**: Real channels have natural noise
-2. **Detector Efficiency**: Not all photons are detected
-3. **Source Quality**: Sources may have imperfections
-4. **Practical Vulnerabilities**: Side-channel attacks on devices
-
----
-
-## 📊 Performance Metrics
-
-### Efficiency
-
-**Sifting Efficiency**: ~50%
-```
-Starting bits: 1024
-After sifting: ~512
-Final key: 256 bits
-```
-
-**Key Generation Rate**: 25%
-```
-Final bits / Initial bits = 256 / 1024 = 25%
-```
-
-### Error Rate
-
-**Quantum Bit Error Rate (QBER)**:
-```
-QBER = (errors_found / bits_checked) × 100%
-
-- No eavesdropper: QBER ≈ 0-1% (channel noise)
-- 50% eavesdropper: QBER ≈ 12.5% (detectable!)
-- 100% eavesdropper: QBER ≈ 25% (always detectable)
-```
-
-### Security Threshold
-
-**QBER Threshold: 11%**
-
-```
-QBER < 11%  ✓ Channel is SECURE
-QBER ≥ 11%  ⚠️ Eavesdropping DETECTED → Abort
-```
-
----
-
-## 🖥️ Implementation Details
-
-### Qubit Representation
-
-In our implementation, qubits are represented classically:
+The search tests fresh fixed block lengths in increments of 256 pulses plus the supplied cap, and pZ values from 0.30 to 0.80 in steps of 0.02. It floors expected counts, rounds expected X errors up, and runs the same phase-error, disclosure and extraction calculations. It selects the first feasible length on the grid, breaking ties by extractable bits. Additional transmissions express a difference between planning budgets. A run at that budget still draws its own basis, loss and error outcomes, and must pass verification. Using the planner after observing a block is suitable for choosing a fresh independent block. Pooling repeated attempts or choosing an observation stopping rule would require separate failure accounting.
 
 ```python
-# Qubit in Z-basis (|0⟩ or |1⟩)
-z_basis_bit = 0  # |0⟩
-z_basis_bit = 1  # |1⟩
+from core.key_budget import forecast_budget
 
-# Qubit in X-basis (|+⟩ or |−⟩)
-x_basis_0 = random()  # 50/50 chance 0 or 1 when measured in X
-x_basis_1 = random()  # 50/50 chance 0 or 1 when measured in X
+forecast = forecast_budget(64, channel_error_rate=0.01, current_transmissions=1024)
+print(forecast)
 ```
 
-### Measurement
+## Implementation boundaries
 
-```python
-def measure_qubit(qubit_state, prepare_basis, measure_basis):
-    if prepare_basis == measure_basis:
-        # Correct basis: always get the original bit
-        return qubit_state
-    else:
-        # Wrong basis: 50/50 random result
-        return random(0, 1)  # 0 or 1 with equal probability
-```
+The deployed endpoints show demonstration keys, and the Python result object exposes private Alice and Bob diagnostic arrays. Default core randomness uses the operating system through `SystemRandom`. Passing a seeded `random.Random` gives reproducible traces and makes all experimental seeds and outcomes predictable. The public API does not accept a random seed. The standalone teaching helpers and historical `raw.py` prototype predate this execution path.
 
----
-
-## 🔄 Protocol Variations
-
-### BB84 Variants
-
-1. **SARG04**: Enhanced variant with 4-state protocol
-2. **Decoy-state BB84**: Uses decoy photons to prevent attacks
-3. **Twin-Field QKD**: Extended range variant
-4. **Device-Independent QKD**: No assumptions about devices
-
-### Eve's Attack Strategies
-
-1. **Intercept-Resend**: Eve intercepts and measures
-2. **Entanglement-Based**: Eve uses entangled states
-3. **Collective Attack**: Eve waits until end to analyze all data
-
----
-
-## 📈 QBER Analysis Table
-
-| Eve Intercept % | Expected QBER % | Detection |
-|-----------------|-----------------|-----------|
-| 0% (None)       | 0.0-1.0%        | ✓ Secure |
-| 10%             | 2.5%            | ✓ Secure |
-| 20%             | 5.0%            | ✓ Secure |
-| 30%             | 7.5%            | ✓ Secure |
-| 40%             | 10.0%           | ✓ Secure |
-| 50%             | 12.5%           | ⚠️ Detected |
-| 75%             | 18.75%          | ⚠️ Detected |
-| 100%            | 25.0%           | ⚠️ Detected |
-
----
-
-## 💡 Key Insights
-
-1. **Randomness is Essential**: Both Alice and Bob must use true random bases
-2. **Public Channel Needed**: Basis comparison must be public (not eavesdropping-safe but integrity-safe)
-3. **Measurement Limits**: Eve cannot copy unknown quantum states
-4. **Statistical Detection**: Need enough sifted bits to detect eavesdropping statistically
-5. **No Assumptions**: Works without assumptions about Eve's computational power
-
----
-
-## 📚 Further Reading
-
-- Bennett & Brassard (1984). "Quantum cryptography: Public key distribution and coin tossing"
-- Nielsen & Chuang. "Quantum Computation and Quantum Information" (Chapter 12)
-- Brunner et al. (2014). "Bell nonlocality" (device-independent perspective)
-- Arnon-Friedman et al. "Simple and tight device-independent security proofs"
-
----
-
-## 🎯 Common Questions
-
-### Q: Can Eve copy the quantum state to analyze later?
-**A**: No! The No-Cloning Theorem forbids this. Quantum states cannot be perfectly copied.
-
-### Q: What if Eve measures in the correct basis?
-**A**: Eve still doesn't know the correct basis beforehand (it's random). She guesses and is right 50% of the time.
-
-### Q: Why not use one basis for everything?
-**A**: Because then Eve would always guess correctly, and no eavesdropping would be detectable.
-
-### Q: Is this unbreakable?
-**A**: Theoretically yes (information-theoretically secure). Practically, vulnerabilities exist in implementations.
-
-### Q: Can Alice and Bob detect Eve before establishing the key?
-**A**: No, but they can detect Eve before trusting the key. If QBER is high, they discard the key.
+The channel uses independent erasures and flips with ideal qubits. Real optical systems need characterization of basis-dependent loss, detector efficiency and dark counts, multiphoton emissions, timing and side channels, and potentially decoy-state analysis. Authentication, transcript protection, key storage and delivery, and network trust boundaries belong to a deployment design. [Practical optical QKD model](https://doi.org/10.1103/PhysRevA.72.012326) · [Practical quantum key distribution networks](https://doi.org/10.1140/epjs/s11734-026-02316-9).

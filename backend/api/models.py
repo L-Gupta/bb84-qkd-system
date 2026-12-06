@@ -4,9 +4,16 @@ Pydantic models for BB84 API requests and responses.
 Defines data schemas for API endpoints with validation.
 """
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Optional, List, Dict
 from datetime import datetime
+
+from core.finite_key import (
+    DEFAULT_PARAMETER_FAILURE,
+    DEFAULT_PRIVACY_FAILURE,
+    DEFAULT_VERIFICATION_FAILURE,
+    PHASE_ERROR_LIMIT,
+)
 
 
 class ProtocolRequest(BaseModel):
@@ -33,47 +40,60 @@ class ProtocolRequest(BaseModel):
     )
     
     transmission_multiplier: int = Field(
-        default=4,
+        default=32,
         ge=2,
-        le=10,
-        description="Multiplier for transmission overhead (2-10)"
+        le=256,
+        description="Transmissions per requested bit"
     )
     
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "key_length": 256,
-                "with_eavesdropper": True,
-                "eavesdropper_intercept_rate": 0.5,
-                "transmission_multiplier": 4
-            }
-        }
+    basis_z_probability: float = Field(default=0.5, gt=0, lt=1)
+    channel_error_rate: float = Field(default=0, ge=0, le=0.5)
+    loss_rate: float = Field(default=0, ge=0, le=1)
+    parameter_failure: float = Field(default=DEFAULT_PARAMETER_FAILURE, ge=1e-15, le=0.1)
+    verification_failure: float = Field(default=DEFAULT_VERIFICATION_FAILURE, ge=1e-15, le=0.1)
+    privacy_failure: float = Field(default=DEFAULT_PRIVACY_FAILURE, ge=1e-15, le=0.1)
+
+    @model_validator(mode="after")
+    def validate_transmission_budget(self):
+        if self.key_length * self.transmission_multiplier > 65_536:
+            raise ValueError("A run may transmit at most 65,536 qubits")
+        return self
 
 
 class TransmissionStats(BaseModel):
     """Statistics about qubit transmission and sifting."""
     total_qubits: int = Field(description="Total qubits transmitted")
     sifted_bits: int = Field(description="Bits remaining after sifting")
-    final_key_bits: int = Field(description="Final secure key length")
+    final_key_bits: int = Field(description="Accepted simulated key length")
     sifting_efficiency: float = Field(description="Sifting efficiency percentage")
     key_generation_rate: float = Field(description="Key generation rate percentage")
 
 
 class SecurityStats(BaseModel):
     """Security and error checking statistics."""
-    qber: float = Field(description="Quantum Bit Error Rate (percentage)")
-    errors_found: int = Field(description="Number of errors detected")
-    bits_checked: int = Field(description="Number of bits checked")
-    is_secure: bool = Field(description="Whether channel is secure")
-    security_threshold: float = Field(description="QBER security threshold")
-    eavesdropper_detected: bool = Field(description="Whether eavesdropping was detected")
+    qber: float | None = Field(description="Matched X-basis QBER percentage")
+    errors_found: int = Field(description="Disagreements in matched X rounds")
+    bits_checked: int = Field(description="Number of matched X rounds")
+    accepted: bool = Field(description="Simulation passed all acceptance checks")
+    is_secure: bool = Field(description="Deprecated alias for simulator acceptance")
+    security_threshold: float = Field(description="Configured phase-error policy limit in percent")
+    eavesdropper_detected: bool = Field(description="Deprecated; simulator does not attribute errors")
+    rejection_reason: str | None
+    phase_error_upper: float | None
+    z_key_bits: int
+    extractable_bits: int
+    reconciliation_leakage: int
+    verification_bits: int
+    parameter_failure: float
+    verification_failure: float
+    privacy_failure: float
 
 
 class InformationTheoryStats(BaseModel):
     """Information theory metrics."""
-    mutual_information: float = Field(description="Mutual information between Alice and Bob")
-    secure_key_rate: float = Field(description="Secure key generation rate percentage")
-    expected_final_bits: int = Field(description="Expected number of final key bits")
+    mutual_information: float | None = Field(description="Binary symmetric channel illustration from X QBER")
+    secure_key_rate: float = Field(description="Accepted simulated yield percentage (legacy field name)")
+    expected_final_bits: int = Field(description="Model extractable-bit budget (legacy field name)")
 
 
 class PerformanceStats(BaseModel):
@@ -106,7 +126,7 @@ class ProtocolResponse(BaseModel):
     """
     success: bool = Field(description="Whether protocol completed successfully")
     
-    key: KeyData = Field(description="Final shared key")
+    key: KeyData | None = Field(description="Simulated shared key; null when rejected")
     
     transmission: TransmissionStats = Field(description="Transmission statistics")
     
@@ -127,39 +147,6 @@ class ProtocolResponse(BaseModel):
     
     protocol_version: str = Field(default="BB84-1.0", description="Protocol version")
     
-    class Config:
-        json_schema_extra = {
-            "example": {
-                "success": True,
-                "key": {
-                    "binary": "10101010...",
-                    "hex": "AAFF...",
-                    "base64": "qv8=...",
-                    "length": 256,
-                    "quality": {
-                        "balance": 0.52,
-                        "is_balanced": True
-                    }
-                },
-                "transmission": {
-                    "total_qubits": 1024,
-                    "sifted_bits": 512,
-                    "final_key_bits": 256,
-                    "sifting_efficiency": 50.0,
-                    "key_generation_rate": 25.0
-                },
-                "security": {
-                    "qber": 3.92,
-                    "errors_found": 2,
-                    "bits_checked": 51,
-                    "is_secure": True,
-                    "security_threshold": 11.0,
-                    "eavesdropper_detected": False
-                },
-                "execution_time_ms": 125.5,
-                "timestamp": "2024-01-01T00:00:00Z"
-            }
-        }
 
 
 class BatchProtocolRequest(BaseModel):
@@ -172,6 +159,12 @@ class BatchProtocolRequest(BaseModel):
     )
     
     config: ProtocolRequest = Field(description="Configuration for each run")
+
+    @model_validator(mode="after")
+    def validate_batch_budget(self):
+        if self.runs * self.config.key_length * self.config.transmission_multiplier > 1_000_000:
+            raise ValueError("A batch may transmit at most 1,000,000 qubits")
+        return self
     
     class Config:
         json_schema_extra = {
@@ -212,8 +205,8 @@ class ProtocolInfoResponse(BaseModel):
     features: List[str] = Field(
         default=[
             "Quantum key distribution",
-            "Eavesdropper detection",
-            "Information-theoretic security",
+            "Intercept-resend simulation",
+            "Finite-block parameter estimation and key budget",
             "Configurable parameters"
         ]
     )
@@ -243,29 +236,29 @@ class ProtocolInfoResponse(BaseModel):
     )
     
     security_threshold: float = Field(
-        default=11.0,
-        description="QBER threshold for security (percentage)"
+        default=100 * PHASE_ERROR_LIMIT,
+        description="Phase-error policy limit (percentage)"
     )
 
 
 class SecurityThresholdResponse(BaseModel):
     """Information about security thresholds."""
     qber_threshold: float = Field(
-        default=11.0,
-        description="Maximum acceptable QBER percentage"
+        default=100 * PHASE_ERROR_LIMIT,
+        description="Maximum accepted X-derived phase-error bound in percent"
     )
     
     explanation: str = Field(
-        default="QBER above 11% indicates possible eavesdropping. Protocol should be aborted."
+        default="The simulation rejects runs whose finite-sample phase-error bound exceeds this policy limit. Noise and interception can both raise QBER."
     )
     
     intercept_rate_examples: List[Dict] = Field(
         default=[
-            {"intercept_rate": 0.0, "expected_qber": 0.0, "secure": True},
-            {"intercept_rate": 0.2, "expected_qber": 5.0, "secure": True},
-            {"intercept_rate": 0.4, "expected_qber": 10.0, "secure": True},
-            {"intercept_rate": 0.5, "expected_qber": 12.5, "secure": False},
-            {"intercept_rate": 1.0, "expected_qber": 25.0, "secure": False},
+            {"intercept_rate": 0.0, "expected_qber": 0.0, "mean_within_policy_limit": True},
+            {"intercept_rate": 0.2, "expected_qber": 5.0, "mean_within_policy_limit": True},
+            {"intercept_rate": 0.4, "expected_qber": 10.0, "mean_within_policy_limit": True},
+            {"intercept_rate": 0.5, "expected_qber": 12.5, "mean_within_policy_limit": False},
+            {"intercept_rate": 1.0, "expected_qber": 25.0, "mean_within_policy_limit": False},
         ]
     )
 
@@ -294,7 +287,7 @@ class AnalyzeEavesdropperResponse(BaseModel):
     
     detection_threshold: float = Field(
         default=0.44,
-        description="Intercept rate above which eavesdropping is detected"
+        description="Noiseless intercept rate whose expected QBER equals the policy limit"
     )
     
     summary: str = Field(

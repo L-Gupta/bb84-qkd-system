@@ -4,6 +4,8 @@ Unit tests for Qiskit-based BB84 protocol implementation.
 Tests the complete quantum key distribution protocol using Qiskit.
 """
 
+from random import Random
+
 import pytest
 from core.qiskit_bb84 import QiskitBB84Protocol, QiskitBB84Result
 
@@ -15,7 +17,7 @@ class TestQiskitBB84Creation:
         """Test protocol with default parameters."""
         protocol = QiskitBB84Protocol()
         assert protocol.key_length == 256
-        assert protocol.transmission_multiplier == 4
+        assert protocol.transmission_multiplier == 32
         assert protocol.qber_threshold == 0.11
     
     def test_custom_key_length(self):
@@ -25,12 +27,12 @@ class TestQiskitBB84Creation:
     
     def test_invalid_key_length_raises_error(self):
         """Test that invalid key length raises ValueError."""
-        with pytest.raises(ValueError, match="Key length must be positive"):
+        with pytest.raises(ValueError, match="positive integer"):
             QiskitBB84Protocol(key_length=0)
     
     def test_invalid_multiplier_raises_error(self):
         """Test that invalid multiplier raises ValueError."""
-        with pytest.raises(ValueError, match="must be >= 2"):
+        with pytest.raises(ValueError, match="at least 2"):
             QiskitBB84Protocol(transmission_multiplier=1)
 
 
@@ -47,7 +49,7 @@ class TestQiskitBB84WithoutEavesdropper:
     
     def test_protocol_generates_key(self):
         """Test that protocol generates a key."""
-        protocol = QiskitBB84Protocol(key_length=64)
+        protocol = QiskitBB84Protocol(key_length=64, transmission_multiplier=128, rng=Random(0))
         result = protocol.execute(with_eavesdropper=False)
         
         assert len(result.final_key) > 0
@@ -58,8 +60,7 @@ class TestQiskitBB84WithoutEavesdropper:
         protocol = QiskitBB84Protocol(key_length=64)
         result = protocol.execute(with_eavesdropper=False)
         
-        # QBER should be low (< 15% to account for quantum randomness)
-        assert result.error_rate < 0.15
+        assert result.error_rate == 0
     
     def test_sifting_efficiency(self):
         """Test that sifting keeps approximately 50% of bits."""
@@ -171,23 +172,22 @@ class TestQiskitBB84KeyGeneration:
     
     def test_key_length_matches_request(self):
         """Test that final key has requested length (or close to it)."""
-        protocol = QiskitBB84Protocol(key_length=128)
+        protocol = QiskitBB84Protocol(key_length=128, transmission_multiplier=64, rng=Random(0))
         result = protocol.execute(with_eavesdropper=False)
         
-        # Should be close to requested length (may be slightly less due to losses)
-        assert result.final_key_length >= 64  # At least half
-        assert result.final_key_length <= 128
+        assert result.final_key_length == 128
+        assert result.final_key == result.bob_final_key
     
     def test_key_contains_valid_bits(self):
         """Test that key contains only 0s and 1s."""
-        protocol = QiskitBB84Protocol(key_length=64)
+        protocol = QiskitBB84Protocol(key_length=64, transmission_multiplier=128, rng=Random(0))
         result = protocol.execute(with_eavesdropper=False)
         
         assert all(bit in [0, 1] for bit in result.final_key)
     
     def test_multiple_runs_different_keys(self):
         """Test that multiple runs produce different keys."""
-        protocol = QiskitBB84Protocol(key_length=64)
+        protocol = QiskitBB84Protocol(key_length=64, transmission_multiplier=128, rng=Random(0))
         
         result1 = protocol.execute(with_eavesdropper=False)
         result2 = protocol.execute(with_eavesdropper=False)
@@ -221,14 +221,14 @@ class TestQiskitBB84Transmission:
 class TestQiskitBB84Security:
     """Test security threshold detection."""
     
-    def test_low_qber_is_secure(self):
-        """Test that low QBER is marked as secure."""
-        protocol = QiskitBB84Protocol(key_length=64)
-        result = protocol.execute(with_eavesdropper=False)
-        
-        if result.error_rate <= 0.11:
-            assert result.is_secure is True
-    
+    def test_low_qber_can_be_insufficient(self):
+        protocol = QiskitBB84Protocol(key_length=64, transmission_multiplier=4, rng=Random(0))
+        result = protocol.execute()
+        assert result.error_rate == 0
+        assert result.rejection_reason == "phase_error_limit"
+        assert not result.accepted
+        assert result.final_key == result.bob_final_key == []
+
     def test_security_threshold_is_11_percent(self):
         """Test that security threshold is 11%."""
         protocol = QiskitBB84Protocol(key_length=64)

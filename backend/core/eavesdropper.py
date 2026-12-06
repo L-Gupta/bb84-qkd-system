@@ -7,7 +7,7 @@ primarily the intercept-resend attack.
 
 import random
 from typing import Literal
-from .qubit import Qubit, BasisType
+from .qubit import BasisType, Qubit
 
 
 AttackStrategy = Literal['intercept-resend', 'passive']
@@ -86,8 +86,7 @@ class Eavesdropper:
                 # Eve intercepts this qubit
                 intercepted_qubit = self._intercept_and_resend(qubit)
                 modified_qubits.append(intercepted_qubit)
-                self.interception_indices.append(idx)
-                self.intercepted_count += 1
+                self.record_interception(idx, intercepted_qubit.basis, intercepted_qubit.bit_value)
             else:
                 # Eve lets this qubit pass unchanged
                 modified_qubits.append(qubit)
@@ -119,16 +118,19 @@ class Eavesdropper:
         # Eve measures the qubit (this collapses the quantum state!)
         eve_measurement = qubit.measure(eve_basis)
         
-        # Record Eve's measurement
-        self.eve_bits.append(eve_measurement)
-        self.eve_bases.append(eve_basis)
-        
         # Eve creates a NEW qubit based on what she measured
         # This is the "resend" part of intercept-resend
         new_qubit = Qubit(eve_basis, eve_measurement)
         
         return new_qubit
     
+    def record_interception(self, index: int, basis: BasisType, bit: int) -> None:
+        """Record a measurement made by either simulator backend."""
+        self.interception_indices.append(index)
+        self.intercepted_count += 1
+        self.eve_bits.append(bit)
+        self.eve_bases.append(basis)
+
     def reset(self):
         """Reset Eve's tracking data for a new protocol run."""
         self.intercepted_count = 0
