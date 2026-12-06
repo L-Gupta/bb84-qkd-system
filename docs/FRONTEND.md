@@ -2,14 +2,13 @@
 
 Interactive React web dashboard for the BB84 Quantum Key Distribution protocol simulator.
 
-## 🎨 Features
+## Features
 
-- **Real-time Protocol Visualization**: Configure and execute BB84 protocol
-- **Interactive Controls**: Adjust key length, eavesdropper settings
-- **Live Statistics**: View transmission metrics, sifting efficiency, QBER
-- **Security Alerts**: Visual indicators for eavesdropping detection
-- **Key Display**: View generated keys in binary and hexadecimal formats
-- **Backend Integration**: Health checks and error handling
+- Configure the transmission budget, basis bias, symmetric measurement noise, losses, and intercept-resend probability.
+- Set the parameter estimation, agreement verification, and privacy amplification failure parameters.
+- Compare observed X-basis QBER with the finite-sample upper bound on the Z-basis phase error.
+- Inspect modeled extractable bits, reconciliation leakage, verification tag length, and output yield.
+- View binary and hexadecimal educational output when the simulator accepts a run. Rejected runs have no key display.
 
 ## 🏗️ Project Structure
 
@@ -18,8 +17,8 @@ src/
 ├── components/
 │   ├── Controls.jsx         # Protocol configuration controls
 │   ├── Statistics.jsx       # Transmission statistics display
-│   ├── ErrorRate.jsx        # Security status and QBER
-│   ├── Dashboard.jsx        # Performance metrics
+│   ├── ErrorRate.jsx        # Acceptance and phase estimation
+│   ├── Dashboard.jsx        # Finite-key budget
 │   ├── SecretKey.jsx        # Final key display
 │   └── ProtocolInfo.jsx     # Protocol explanation
 ├── services/
@@ -35,7 +34,7 @@ public/                       # Static assets
 ## 🚀 Getting Started
 
 ### Prerequisites
-- Node.js 14+
+- Node.js 20.19+ or 22.12+
 - npm or yarn
 - Backend running on `http://localhost:8000`
 
@@ -43,7 +42,7 @@ public/                       # Static assets
 
 ```bash
 # Install dependencies
-npm install
+npm ci
 
 # Start development server
 npm run dev
@@ -65,54 +64,16 @@ npm run preview
 
 The frontend communicates with the FastAPI backend via:
 
-**Base URL**: `http://localhost:8000/api` (configurable via `.env.local`)
+The browser uses `/api` by default. For local development, Vite proxies this path to `http://localhost:8000`. Set `VITE_API_URL=http://localhost:8000/api` in `.env.local` to override it.
 
-**Key Endpoints**:
-- `GET /health` - Backend health check
-- `POST /protocol/execute` - Execute BB84 protocol
+- `GET /api/health` checks backend availability.
+- `POST /api/protocol/execute` returns transmission statistics, a finite-key analysis, and a nullable key.
 
-**Environment Variables** (`.env.local`):
-```
-VITE_API_URL=http://localhost:8000/api
-```
+The dashboard displays output only when both the run and its finite-key checks report acceptance and the response contains a nonempty key. Starting another run clears the previous result. Backend or input errors are reported separately from a protocol rejection. These checks describe an educational simulation with ideal devices and an assumed authenticated classical channel. The API exposes accepted keys to the browser.
 
-## 🎯 Component Architecture
+The transmission budget is the requested key length multiplied by the transmission multiplier. Short blocks can abort at the default sampling failure probability, even with zero observed errors. Requesting 64 bits with the default multiplier sends only 2,048 qubits. Raising the multiplier increases the number of test and key rounds. The dashboard caps the total budget at 65,536 transmissions.
 
-### Controls
-- Key length configuration (64-512 bits)
-- Eavesdropper toggle
-- Interception rate slider
-- Execute button with loading state
-- Error display
-
-### Statistics
-- Transmitted qubits count
-- Sifted bits after basis comparison
-- Final key length
-- Sifting efficiency percentage
-
-### ErrorRate
-- Quantum Bit Error Rate (QBER) display
-- Errors found vs. bits checked
-- Security status indicator
-- Eavesdropping detection
-
-### Dashboard
-- Efficiency score (0-100)
-- Mutual information metric
-- Execution time in milliseconds
-- Protocol version indicator
-
-### SecretKey
-- Binary format display
-- Hexadecimal format display
-- Key length
-- Balance percentage
-- Quality indicator
-
-### ProtocolInfo
-- 6-step BB84 protocol explanation
-- Security mechanism description
+To check the integration locally, run a clean simulation with the defaults and confirm that the key and finite-key budget appear. Then set loss to 100% and run again. The dashboard should show the missing X-basis sample, mark the QBER and upper bound as unavailable, and display zero accepted output bits with no key panel.
 
 ## 📦 Dependencies
 
@@ -130,17 +91,6 @@ VITE_API_URL=http://localhost:8000/api
 ### Build & Development
 - **vite**: Fast build tool
 - **@vitejs/plugin-react**: React support for Vite
-
-## 🔄 State Management
-
-The app uses React hooks for state:
-- `keyLength`: Desired final key length
-- `withEve`: Enable eavesdropper simulation
-- `eveRate`: Eavesdropper intercept rate
-- `result`: Protocol execution result
-- `loading`: Execution progress state
-- `error`: Error messages
-- `backendReady`: Backend connectivity status
 
 ## 🛠️ Development
 
