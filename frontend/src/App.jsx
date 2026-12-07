@@ -8,10 +8,21 @@ import Dashboard from './components/Dashboard';
 import SecretKey from './components/SecretKey';
 import ProtocolInfo from './components/ProtocolInfo';
 
+const DEFAULT_CONFIGURATION = {
+  key_length: 256,
+  with_eavesdropper: false,
+  eavesdropper_intercept_rate: 0.5,
+  transmission_multiplier: 32,
+  basis_z_probability: 0.5,
+  channel_error_rate: 0,
+  loss_rate: 0,
+  parameter_failure: 1e-6,
+  verification_failure: 1e-9,
+  privacy_failure: 1e-9,
+};
+
 export default function App() {
-  const [keyLength, setKeyLength] = useState(256);
-  const [withEve, setWithEve] = useState(false);
-  const [eveRate, setEveRate] = useState(0.5);
+  const [config, setConfig] = useState(DEFAULT_CONFIGURATION);
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -21,11 +32,9 @@ export default function App() {
   useEffect(() => {
     const checkBackend = async () => {
       try {
-        const health = await api.healthCheck();
-        console.log('Backend health:', health);
+        await api.healthCheck();
         setBackendReady(true);
-      } catch (err) {
-        console.warn('Backend not ready:', err.message);
+      } catch {
         setBackendReady(false);
         setError('Backend not available. Ensure backend is running on port 8000');
       }
@@ -37,23 +46,16 @@ export default function App() {
   const runProtocol = async () => {
     setLoading(true);
     setError(null);
+    setResult(null);
     
     try {
-      const config = {
-        key_length: keyLength,
-        with_eavesdropper: withEve,
-        eavesdropper_intercept_rate: eveRate,
-        transmission_multiplier: 4
-      };
-
-      console.log('Sending config:', config);
       const data = await api.executeProtocol(config);
-      console.log('Received result:', data);
-      
       setResult(data);
     } catch (err) {
-      console.error('Full error object:', err);
-      const errorMessage = err.response?.data?.detail || err.message || 'Failed to execute protocol';
+      const detail = err.response?.data?.detail;
+      const errorMessage = Array.isArray(detail)
+        ? detail.map(({ loc, msg }) => `${loc.at(-1)}: ${msg}`).join(' · ')
+        : (typeof detail === 'string' && detail) || err.message || 'Failed to execute protocol';
       setError(errorMessage);
     } finally {
       setLoading(false);
@@ -70,17 +72,13 @@ export default function App() {
             <h1 className="text-5xl font-bold text-white">BB84 QKD Protocol</h1>
           </div>
           <p className="text-xl text-blue-200">Quantum Key Distribution Simulator</p>
-          <p className="text-sm text-blue-300 mt-2">Bennett & Brassard (1984) • Powered by Qiskit</p>
+          <p className="text-sm text-blue-300 mt-2">Bennett &amp; Brassard (1984)</p>
         </div>
 
         {/* Controls */}
         <Controls
-          keyLength={keyLength}
-          setKeyLength={setKeyLength}
-          withEve={withEve}
-          setWithEve={setWithEve}
-          eveRate={eveRate}
-          setEveRate={setEveRate}
+          config={config}
+          setConfig={setConfig}
           loading={loading}
           onRunProtocol={runProtocol}
           error={error}
@@ -90,8 +88,8 @@ export default function App() {
         {/* Results */}
         {result && (
           <div className="space-y-6">
-            <Statistics result={result} />
             <ErrorRate result={result} />
+            <Statistics result={result} />
             <Dashboard result={result} />
             <SecretKey result={result} />
           </div>

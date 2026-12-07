@@ -272,7 +272,8 @@ def compare_protocol_runs(runs: List[Dict]) -> Dict:
     n = len(runs)
     
     avg_sifting = sum(r["transmission"]["sifting_efficiency"] for r in runs) / n
-    avg_qber = sum(r["security"]["qber"] for r in runs) / n
+    qbers = [r["security"]["qber"] for r in runs if r["security"]["qber"] is not None]
+    avg_qber = round(sum(qbers) / len(qbers), 4) if qbers else None
     avg_key_rate = sum(r["transmission"]["key_generation_rate"] for r in runs) / n
     secure_count = sum(1 for r in runs if r["security"]["is_secure"])
     
@@ -280,7 +281,7 @@ def compare_protocol_runs(runs: List[Dict]) -> Dict:
         "total_runs": n,
         "averages": {
             "sifting_efficiency": round(avg_sifting, 2),
-            "qber": round(avg_qber, 4),
+            "qber": avg_qber,
             "key_generation_rate": round(avg_key_rate, 2)
         },
         "security_summary": {

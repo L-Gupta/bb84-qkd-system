@@ -24,21 +24,14 @@ ALLOWED_ORIGINS = [
 app = FastAPI(
     title="BB84 Quantum Key Distribution API",
     description="""
-    Complete implementation of the BB84 Quantum Key Distribution protocol.
-    
-    ## Features
-    
-    * **Execute Protocol**: Run BB84 with configurable parameters
-    * **Eavesdropper Simulation**: Test security with simulated attacks
-    * **Batch Execution**: Run multiple protocol instances
-    * **Security Analysis**: Analyze QBER and detect eavesdropping
-    * **Statistics**: Comprehensive metrics and performance analysis
-    
-    ## Security
-    
-    The protocol automatically detects eavesdropping when QBER exceeds 11%.
-    Any intercepted communication will create detectable quantum disturbances.
-    
+    Educational BB84 simulation with ideal qubits, configurable loss and
+    measurement errors, intercept–resend, and finite-block post-processing.
+
+    The API reports simulation acceptance and returns a demonstration key
+    only after parameter estimation, reconciliation and verification pass.
+    Public responses and simulator diagnostics are unsuitable for secret
+    key establishment.
+
     ## Documentation
     
     - Interactive API docs: `/docs`
@@ -99,7 +92,7 @@ async def startup_event():
     print("   • Interactive: http://localhost:8000/docs")
     print("   • Alternative: http://localhost:8000/redoc")
     print("\n🔍 Health check: http://localhost:8000/api/health")
-    print("\n🚀 Ready to distribute quantum keys!")
+    print("\n🚀 Ready to run BB84 simulations!")
     print("=" * 70)
 
 

@@ -1,3 +1,6 @@
+// Historical standalone React prototype. The maintained simulator is in backend/ and frontend/.
+// This prototype predates finite-key post-processing and is not served by either app.
+
 import React, { useState } from 'react';
 import { AlertCircle, Lock, Unlock, Radio, Shield, Zap } from 'lucide-react';
 

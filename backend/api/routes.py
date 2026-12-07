@@ -6,11 +6,11 @@ analyzing results, and accessing protocol information.
 """
 
 from fastapi import APIRouter, HTTPException, status
-from datetime import datetime
+from datetime import datetime, timezone
 import time
-from typing import List
 
 from core import QISKIT_AVAILABLE, QiskitBB84Protocol, BB84Protocol
+from core.finite_key import PHASE_ERROR_LIMIT
 from utils.key_utils import bits_to_hex, bits_to_base64, validate_key_quality
 from utils.statistics import (
     generate_statistics_summary,
@@ -31,8 +31,7 @@ from .models import (
     ProtocolInfoResponse,
     SecurityThresholdResponse,
     AnalyzeEavesdropperRequest,
-    AnalyzeEavesdropperResponse,
-    ErrorResponse
+    AnalyzeEavesdropperResponse
 )
 
 # Create router
@@ -62,25 +61,12 @@ async def execute_protocol(request: ProtocolRequest):
     try:
         start_time = time.time()
         
-        # Use Qiskit if available, otherwise use pure Python implementation
-        if QISKIT_AVAILABLE:
-            protocol = QiskitBB84Protocol(
-                key_length=request.key_length,
-                transmission_multiplier=request.transmission_multiplier
-            )
-            protocol_version = "BB84-Qiskit"
-        else:
-            protocol = BB84Protocol(
-                key_length=request.key_length,
-                transmission_multiplier=request.transmission_multiplier
-            )
-            protocol_version = "BB84-Python"
-        
-        result = protocol.execute(
-            with_eavesdropper=request.with_eavesdropper,
-            eavesdropper_intercept_rate=request.eavesdropper_intercept_rate
-        )
-        
+        implementation = QiskitBB84Protocol if QISKIT_AVAILABLE else BB84Protocol
+        protocol = implementation(**request.model_dump(exclude={
+            "with_eavesdropper", "eavesdropper_intercept_rate",
+        }))
+        result = protocol.execute(request.with_eavesdropper, request.eavesdropper_intercept_rate)
+
         # Generate comprehensive statistics
         stats = generate_statistics_summary(
             transmitted=result.total_transmitted,
@@ -91,30 +77,50 @@ async def execute_protocol(request: ProtocolRequest):
             eavesdropper_present=request.with_eavesdropper
         )
         
-        # Convert key to multiple formats
-        key_hex = bits_to_hex(result.final_key)
-        key_base64 = bits_to_base64(result.final_key)
-        key_binary = ''.join(str(b) for b in result.final_key)
-        key_quality = validate_key_quality(result.final_key)
-        
-        # Build response
+        accepted = result.accepted and bool(result.final_key)
+        key = None
+        if accepted:
+            key = KeyData(
+                binary="".join(str(bit) for bit in result.final_key),
+                hex=bits_to_hex(result.final_key),
+                base64=bits_to_base64(result.final_key),
+                length=result.final_key_length,
+                quality=validate_key_quality(result.final_key),
+            )
+        phase_bound = result.phase_error_upper
+        information = stats["information_theory"]
         response = ProtocolResponse(
-            success=True,
-            key=KeyData(
-                binary=key_binary,
-                hex=key_hex,
-                base64=key_base64,
-                length=len(result.final_key),
-                quality=key_quality
-            ),
+            success=accepted,
+            key=key,
             transmission=TransmissionStats(**stats["transmission"]),
-            security=SecurityStats(**stats["security"]),
-            information_theory=InformationTheoryStats(**stats["information_theory"]),
+            security=SecurityStats(
+                qber=None if result.error_rate is None else result.error_rate * 100,
+                errors_found=result.errors_found,
+                bits_checked=result.sample_size,
+                accepted=accepted,
+                is_secure=accepted,
+                security_threshold=PHASE_ERROR_LIMIT * 100,
+                eavesdropper_detected=False,
+                rejection_reason=result.rejection_reason,
+                phase_error_upper=None if phase_bound is None else phase_bound * 100,
+                z_key_bits=result.z_key_bits,
+                extractable_bits=result.extractable_bits,
+                reconciliation_leakage=result.reconciliation_leakage,
+                verification_bits=result.verification_bits,
+                parameter_failure=protocol.parameter_failure,
+                verification_failure=protocol.verification_failure,
+                privacy_failure=protocol.privacy_failure,
+            ),
+            information_theory=InformationTheoryStats(
+                mutual_information=information["mutual_information"] if result.sample_size else None,
+                secure_key_rate=stats["transmission"]["key_generation_rate"],
+                expected_final_bits=result.extractable_bits,
+            ),
             performance=PerformanceStats(**stats["performance"]),
             eavesdropper=EavesdropperStats(**result.eavesdropper_stats) if result.eavesdropper_stats else None,
             execution_time_ms=(time.time() - start_time) * 1000,
-            timestamp=datetime.utcnow(),
-            protocol_version=protocol_version
+            timestamp=datetime.now(timezone.utc),
+            protocol_version=f"BB84-{result.implementation}"
         )
         
         return response
@@ -154,7 +160,8 @@ async def execute_batch_protocol(request: BatchProtocolRequest):
             try:
                 run_result = await execute_protocol(request.config)
                 results.append(run_result)
-                successful += 1
+                successful += int(run_result.success)
+                failed += int(not run_result.success)
             except Exception:
                 failed += 1
         
@@ -250,13 +257,13 @@ async def analyze_eavesdropper(request: AnalyzeEavesdropperRequest):
         
         for rate in request.intercept_rates:
             expected_qber = calculate_expected_qber_from_intercept(rate)
-            is_secure = expected_qber <= 0.11
+            within_limit = expected_qber <= PHASE_ERROR_LIMIT
             
             analysis.append({
                 "intercept_rate": round(rate * 100, 1),
                 "expected_qber": round(expected_qber * 100, 2),
-                "is_secure": is_secure,
-                "status": "Secure" if is_secure else "Detected"
+                "mean_within_policy_limit": within_limit,
+                "status": "Mean within policy limit" if within_limit else "Mean above policy limit"
             })
         
         # Find detection threshold (where QBER exceeds 11%)
@@ -265,8 +272,7 @@ async def analyze_eavesdropper(request: AnalyzeEavesdropperRequest):
         
         summary = (
             f"Analyzed {len(request.intercept_rates)} intercept rates. "
-            f"Eavesdropping is detectable when intercept rate exceeds {detection_threshold*100:.0f}% "
-            f"(corresponding to QBER > 11%)."
+            f"The noiseless expected QBER crosses 11% above an intercept rate of {detection_threshold*100:.0f}%."
         )
         
         return AnalyzeEavesdropperResponse(
@@ -292,7 +298,7 @@ async def health_check():
     """Simple health check endpoint."""
     return {
         "status": "healthy",
-        "timestamp": datetime.utcnow(),
+        "timestamp": datetime.now(timezone.utc),
         "version": "1.0.0",
         "qiskit_available": QISKIT_AVAILABLE
     }
